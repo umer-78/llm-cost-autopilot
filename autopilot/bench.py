@@ -69,7 +69,7 @@ def run_registry(table, keys, x, train, test, only):
     te, tr = np.where(test)[0], np.where(train)[0]
     per1k = lambda spend: round(1000 * float(np.mean(spend)), 3)
     frontier_acc = right[f][te]
-    out = {"models": reg.names, "frontier": f, "test_questions": int(len(te)),
+    out = {"models": reg.names, "frontier": f, "test_questions": len(te),
            "single": {n: {"accuracy": round(float(right[n][te].mean()), 4), "per_1000": per1k(cost[n][te])} for n in reg.names}}
 
     # the oracle: the cheapest model that got it right (the frontier when none did)
@@ -163,9 +163,9 @@ def report(r):
         for label, v in rows:
             lines.append(f"| {label} | {pct(v['accuracy'])} | {v['per_1000']:.3f} | {pct(1 - v['per_1000'] / base['per_1000'])} |")
         rt = g["router"]
-        lines += ["", f"Router against {f} on the same questions: {100 * (rt['accuracy'] - base['accuracy']):+.1f} points "
+        lines += ["", (f"Router against {f} on the same questions: {100 * (rt['accuracy'] - base['accuracy']):+.1f} points "
                       f"(95% interval {100 * rt['vs_frontier_ci'][0]:+.1f} to {100 * rt['vs_frontier_ci'][1]:+.1f}); "
-                      f"traffic share {', '.join(f'{n} {pct(s)}' for n, s in rt['share'].items() if s)}.", ""]
+                      f"traffic share {', '.join(f'{n} {pct(s)}' for n, s in rt['share'].items() if s)}."), ""]
     return "\n".join(lines)
 
 
