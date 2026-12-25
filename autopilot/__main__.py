@@ -1,5 +1,6 @@
 """python -m autopilot bench   measure every strategy, print the tables, write results/bench.json
-python -m autopilot gate    rerun and fail if the router lost quality or saving against the baseline"""
+python -m autopilot gate    rerun and fail if the router lost quality or saving against the baseline
+python -m autopilot demo    measure, then rebuild the live page's data in docs/"""
 import argparse
 import json
 import sys
@@ -20,8 +21,12 @@ def gate(now, base):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="autopilot")
-    ap.add_argument("command", choices=["bench", "gate"])
+    ap.add_argument("command", choices=["bench", "gate", "demo"])
     args = ap.parse_args(argv)
+    if args.command == "demo":
+        from . import demo
+        bench.save(demo.build())
+        return 0
     result = bench.run()
     print(bench.report(result))
     if args.command == "bench":

@@ -1,8 +1,8 @@
 """The router: for every model, the chance it gets this prompt right; then the cheapest
 model that is likely enough to.
 
-Features are what a gateway sees before it calls anything: the prompt's embedding, which
-product feature sent it (the task), and how long it is. One logistic regression per model
+Features are what a gateway sees before it calls anything: the prompt's words, which
+product feature sent it (the task), and how long it is (features.py). One logistic regression per model
 learns P(right | features) from measured outcomes. Routing picks the cheapest model whose
 predicted chance clears `confidence`; when none does, the model the router trusts most.
 """
@@ -35,6 +35,7 @@ class Registry:
 class Router:
     registry: Registry
     confidence: float = 0.75
+    strength: float = 1.0          # how freely a model may weigh single words (scikit-learn's C)
     models: dict = field(default_factory=dict)
 
     def fit(self, x, outcomes):
@@ -43,20 +44,20 @@ class Router:
             y = outcomes[name]
             seen = ~np.isnan(y)
             if seen.sum() >= 10 and len(set(y[seen])) == 2:
-                self.models[name] = LogisticRegression(C=1.0, max_iter=3000).fit(x[seen], y[seen].astype(int))
+                self.models[name] = LogisticRegression(C=self.strength, max_iter=3000).fit(x[seen], y[seen].astype(int))
             else:
                 self.models[name] = float(np.nanmean(y)) if seen.any() else 0.5   # too few labels: its base rate
         return self
 
     def chances(self, x):
-        return {n: (m.predict_proba(x)[:, 1] if hasattr(m, "predict_proba") else np.full(len(x), m)) for n, m in self.models.items()}
+        return {n: (m.predict_proba(x)[:, 1] if hasattr(m, "predict_proba") else np.full(x.shape[0], m)) for n, m in self.models.items()}
 
     def route(self, x, confidence=None):
         """For each row, (model name, why)."""
         confidence = self.confidence if confidence is None else confidence
         p = self.chances(x)
         out = []
-        for i in range(len(x)):
+        for i in range(x.shape[0]):
             pick = next((n for n in self.registry.names if p[n][i] >= confidence), None)
             if pick:
                 out.append((pick, f"cheapest model with a {p[pick][i]:.0%} predicted chance"))
@@ -66,11 +67,11 @@ class Router:
         return out
 
 
-def out_of_fold(registry, x, outcomes, folds=5, seed=0):
+def out_of_fold(registry, x, outcomes, folds=5, seed=0, strength=1.0):
     """Each training row's predicted chances from a model that never saw it, for tuning."""
     chances = {}
     for name in registry.names:
-        clf = LogisticRegression(C=1.0, max_iter=3000)
+        clf = LogisticRegression(C=strength, max_iter=3000)
         # shuffled folds: rows arrive grouped by task, and a fold must not hold out a whole task
         chances[name] = cross_val_predict(clf, x, outcomes[name].astype(int), cv=KFold(folds, shuffle=True, random_state=seed),
                                           method="predict_proba")[:, 1]

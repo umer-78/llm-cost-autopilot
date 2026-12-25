@@ -23,6 +23,17 @@ jobs:
           path: ~/.cache/autopilot
           key: autopilot-${{ hashFiles('autopilot/models.yaml', 'autopilot/data.py') }}
       - run: pip install -e '.[dev]'
-      - run: pytest -q
+      - name: Types
+        run: mypy autopilot
+      - name: Tests, with coverage
+        run: pytest -q --cov=autopilot
       - name: Routing gate (router within a point of GPT-4o, saving held)
         run: python -m autopilot gate
+
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install --no-save puppeteer-core@24 axe-core@4
+      - name: The live page in a real browser, laptop and phone, both themes, without 3D and without data
+        run: node tests/page.mjs

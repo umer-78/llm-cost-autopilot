@@ -4,11 +4,11 @@ version = "0.1.0"
 description = "Route each LLM request to the cheapest model likely to get it right, measured on HELM's recorded answers"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["numpy==2.4.6", "scikit-learn==1.9.1", "onnxruntime==1.30.0", "tokenizers==0.23.2", "pyyaml>=6",
+dependencies = ["numpy==2.4.6", "scipy>=1.15", "scikit-learn==1.9.1", "pyyaml>=6",
                 "fastapi==0.141.1", "httpx==0.28.1", "uvicorn==0.54.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-cov>=6", "mypy>=1.15", "types-PyYAML"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -23,3 +23,11 @@ autopilot = ["models.yaml"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+
+[tool.mypy]
+ignore_missing_imports = true
+check_untyped_defs = true

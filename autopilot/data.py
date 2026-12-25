@@ -7,11 +7,9 @@ MMLU, MedQA, OpenBookQA and LegalBench. Downloaded on first use into AUTOPILOT_D
 (default ~/.cache/autopilot) and reduced to one table: for each question, each model's
 answer, whether it was right, and its token counts.
 """
-import hashlib
 import json
 import os
 import re
-import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -23,17 +21,6 @@ import yaml
 BUCKET = "https://storage.googleapis.com/crfm-helm-public"
 LISTING = "https://storage.googleapis.com/storage/v1/b/crfm-helm-public/o"
 REGISTRY = Path(__file__).with_name("models.yaml")
-# The sentence embedder for the router's features: bge-small-en-v1.5 (BAAI, MIT) as the ONNX
-# export the fastembed library uses, from Qdrant's Hugging Face repository at a pinned commit.
-# Each file is checked against its SHA-256. (It used to come as a tarball from Qdrant's storage
-# bucket, which no longer allows downloads.)
-HF_FILE = "https://huggingface.co/{repo}/resolve/{rev}/{name}"
-MODELS = {   # name: (where its files come from, onnx file, pooling)
-    "bge-small": ({"repo": "Qdrant/bge-small-en-v1.5-onnx-Q", "rev": "aa8f8b060edb00e03bfdd08813a2949946c8ba55",
-                   "folder": "fast-bge-small-en-v1.5",
-                   "files": {"tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
-                             "model_optimized.onnx": "51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431"}}, "model_optimized.onnx", "cls"),
-}
 TASKS = {   # HELM scenario -> (task name, the metric that says right or wrong)
     "gsm": ("gsm8k", "final_number_exact_match"),
     "math": ("math", "math_equiv_chain_of_thought"),
@@ -86,6 +73,16 @@ def download(release, run):
             fetch_json(f"{base}/instances.json", folder / "instances.json"))
 
 
+# HELM recorded no output tokens for Gemini and DeepSeek, whatever they wrote. Costing those answers
+# as free would flatter every strategy that uses them, so the count is estimated from the answer's
+# length. The four models with real counts wrote about 3.3 characters per token on the maths tasks.
+CHARS_PER_TOKEN = 3.3
+
+
+def output_tokens(recorded, text):
+    return int(recorded) if recorded else max(1, round(len(text) / CHARS_PER_TOKEN)) if text else 0
+
+
 NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
@@ -110,6 +107,9 @@ def subtask_of(run):
     return args.get("subject") or args.get("subset") or args.get("dataset") or ""
 
 
+TABLE_VERSION = 2   # 2: output tokens estimated where HELM recorded none
+
+
 @lru_cache(maxsize=1)
 def table():
     """{question key: {"task", "subtask", "question", "models": {name: {...}}}} for questions every model answered."""
@@ -117,9 +117,9 @@ def table():
     reg = registry()["models"]
     if path.exists():
         cached = json.loads(path.read_text())
-        if cached.get("models") == sorted(reg):
+        if cached.get("models") == sorted(reg) and cached.get("version") == TABLE_VERSION:
             return cached["questions"]
-    questions = {}
+    questions: dict[str, dict] = {}
     jobs = [(name, cfg["release"], run) for name, cfg in reg.items() for run in runs_for(cfg["helm"], cfg["release"])]
     with ThreadPoolExecutor(8) as pool:
         loaded = list(pool.map(lambda job: (job, download(job[1], job[2])), jobs))
@@ -134,34 +134,7 @@ def table():
             key = f"{task}/{sub}/{p['instance_id']}"
             q = questions.setdefault(key, {"task": task, "subtask": sub, "question": text.get(p["instance_id"], ""), "models": {}})
             q["models"][name] = {"correct": int(p["stats"][metric] >= 1.0), "prompt_tokens": int(p["stats"]["num_prompt_tokens"]),
-                                 "output_tokens": int(p["stats"]["num_output_tokens"]), "answer": normalise(scenario, p)}
+                                 "output_tokens": output_tokens(p["stats"]["num_output_tokens"], p.get("predicted_text") or ""), "answer": normalise(scenario, p)}
     complete = {k: q for k, q in questions.items() if len(q["models"]) == len(reg) and q["question"]}
-    path.write_text(json.dumps({"models": sorted(reg), "questions": complete}))
+    path.write_text(json.dumps({"models": sorted(reg), "version": TABLE_VERSION, "questions": complete}))
     return complete
-
-
-def model_dir(name) -> Path:
-    return model_files(MODELS[name][0])
-
-def model_files(spec, tries=4):
-    """The model's files in the cache, downloading any that are missing or do not match their SHA-256."""
-    target = cache_dir() / spec["folder"]
-    target.mkdir(parents=True, exist_ok=True)
-    for name, sha in spec["files"].items():
-        path = target / name
-        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha:
-            continue
-        url = HF_FILE.format(repo=spec["repo"], rev=spec["rev"], name=name)
-        for attempt in range(tries):
-            try:
-                with urllib.request.urlopen(url, timeout=300) as r:
-                    body = r.read()
-                break
-            except OSError:
-                if attempt == tries - 1:
-                    raise
-                time.sleep(2 ** attempt)
-        if hashlib.sha256(body).hexdigest() != sha:
-            raise RuntimeError(f"{spec['repo']}/{name}: the download does not match its pinned SHA-256")
-        path.write_bytes(body)
-    return target

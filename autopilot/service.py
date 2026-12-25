@@ -4,6 +4,7 @@ set in AUTOPILOT_<NAME>_URL and AUTOPILOT_<NAME>_KEY (NAME upper-cased, dashes a
 underscores). Not measured here; the benchmark runs the router on recorded answers."""
 import os
 import time
+from typing import Any
 
 import httpx
 import numpy as np
@@ -18,7 +19,7 @@ def env_name(model):
 def create_app(router, featurize, task_names, transport=None):
     """router: a fitted Router; featurize(prompt, task) -> feature row."""
     app = FastAPI(title="llm-cost-autopilot")
-    stats = {"requests": 0, "cost": 0.0, "frontier_cost": 0.0, "by_model": {}}
+    stats: dict[str, Any] = {"requests": 0, "cost": 0.0, "frontier_cost": 0.0, "by_model": {}}
     reg = router.registry
 
     @app.get("/v1/models")
